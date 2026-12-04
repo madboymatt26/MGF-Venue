@@ -31,6 +31,34 @@ try {
     $check(MBS_Payment_Expiry::get($legacy)===null,'Enable never backfills existing approvals');
     $silent=$seed(); $result=MBS_Invoice_Document_Service::confirm_and_issue($silent,array(),false);
     $check(is_wp_error($result)&&MBS_Bookings::get($silent)->status==='pending'&&!MBS_Payment_Expiry::get($silent),'Silent approval rejected and rolled back');
+    // A staff restore alone must not silently restart an expired payment policy.
+    $reopen = $seed( 17 );
+    $check( ! is_wp_error( MBS_Invoice_Document_Service::confirm_and_issue( $reopen, array(), true ) ), 'Confirm synthetic restored hire' );
+    $before_policy = $age_deposit( $reopen, 49 );
+    $check( ! is_wp_error( MBS_Payment_Expiry::check( $reopen ) ), 'Expire the unpaid deposit' );
+    $expired_row = MBS_Payment_Expiry::get( $reopen );
+    $check( $expired_row->state === 'cancelled' && ! MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Cancelled hire cannot be paid' );
+    $admin_ids = get_users( array( 'role' => 'administrator', 'fields' => 'ID', 'number' => 1 ) );
+    $prior_user = get_current_user_id();
+    wp_set_current_user( (int) $admin_ids[0] );
+    try {
+        $until = time() + 2 * DAY_IN_SECONDS;
+        $check( is_wp_error( MBS_Payment_Expiry::reopen_restored_deposit( $reopen, $expired_row->version, $until, 'Fixture' ) ), 'Must restore the booking before reopening payment' );
+        $check( $wpdb->update( $table, array( 'status' => 'confirmed' ), array( 'ref' => $reopen ) ) === 1, 'Simulate ordinary staff restore' );
+        $restored_booking = MBS_Bookings::get( $reopen );
+        $check( ! MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Ordinary restore leaves checkout blocked as expected' );
+        $check( is_wp_error( MBS_Payment_Expiry::reopen_restored_deposit( $reopen, (int) $expired_row->version - 1, $until, 'Fixture' ) ), 'Reject stale policy version' );
+        $check( ! is_wp_error( MBS_Payment_Expiry::reopen_restored_deposit( $reopen, $expired_row->version, $until, 'Fixture' ) ), 'Reopen checkout without a new reservation' );
+        $check( MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Checkout now accepts the original booking' );
+        $after_booking = MBS_Bookings::get( $reopen );
+        $after_policy = json_decode( MBS_Payment_Expiry::get( $reopen )->policy_json, true );
+        $check( $after_booking->current_invoice_document_id === $restored_booking->current_invoice_document_id && $after_booking->amount_paid === $restored_booking->amount_paid, 'Original invoice and money remain unchanged' );
+        $check( $after_policy['balance_cutoff_at'] === $before_policy['balance_cutoff_at'], 'Final balance cutoff is unchanged' );
+        $check( ! is_wp_error( MBS_Payment_Expiry::check( $reopen, 0, $until ) ), 'New deadline can expire normally' );
+        $check( (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$queue} WHERE message_key LIKE %s", $wpdb->esc_like( 'expiry_cancel:' . $reopen ) . '%' ) ) === 2, 'A later cancellation gets its own notification key' );
+    } finally {
+        wp_set_current_user( $prior_user );
+    }
     $normal=$seed(); $result=MBS_Invoice_Document_Service::confirm_and_issue($normal,array(),true);
     $check(!is_wp_error($result),'Ordinary notified approval succeeds');
     $row=MBS_Payment_Expiry::get($normal); $p=json_decode($row->policy_json,true);

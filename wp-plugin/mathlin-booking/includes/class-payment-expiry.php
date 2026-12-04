@@ -114,7 +114,11 @@ class MBS_Payment_Expiry {
             $d = MBS_Payment_Expiry_Policy::next_deadline( $p, $paid );
             return time() < $d['at'] && $email->message_key === 'expiry_warning:' . $b->ref . ':' . $d['at'] . ':' . $paid;
         }
-        return $email->message_type !== 'expiry_cancel' || ( strcasecmp( $email->to_email, $b->email ) === 0 && in_array( $b->status, array( 'cancelled', 'archived' ), true ) );
+        if ( $email->message_type !== 'expiry_cancel' ) return true;
+        $review = json_decode( $row->review_json, true ) ?: array();
+        $suffix = empty( $review['notice_cycle'] ) ? '' : ':cycle:' . (int) $review['notice_cycle'];
+        return $email->message_key === 'expiry_cancel:' . $b->ref . $suffix
+            && strcasecmp( $email->to_email, $b->email ) === 0 && in_array( $b->status, array( 'cancelled', 'archived' ), true );
     }
     private static function save( $row, $state, $policy, $review ) {
         global $wpdb;
@@ -223,7 +227,9 @@ class MBS_Payment_Expiry {
                     $result = self::queue( $b, 'warning', $text, $key );
                     if ( is_wp_error( $result ) ) throw new RuntimeException( $result->get_error_message() );
                 } elseif ( $decision['action'] === 'cancel' ) {
-                    $review = array( 'received_minor' => $paid, 'retained_minor' => 0, 'bank_refunds' => array(), 'reason' => $decision['reason'], 'cancelled_at' => time(), 'operational_issue' => '', 'decisions' => array() );
+                    $notice_cycle = (int) ( $review['notice_cycle'] ?? 0 );
+                    $notice_suffix = $notice_cycle ? ':cycle:' . $notice_cycle : '';
+                    $review = array( 'received_minor' => $paid, 'retained_minor' => 0, 'bank_refunds' => array(), 'reason' => $decision['reason'], 'cancelled_at' => time(), 'operational_issue' => '', 'decisions' => $review['decisions'] ?? array(), 'notice_cycle' => $notice_cycle );
                     if ( $wpdb->update( $table, array( 'status' => 'cancelled', 'access_sent' => 0 ), array( 'ref' => $ref, 'status' => $b->status, 'amount_paid' => $b->amount_paid ) ) !== 1 ) throw new RuntimeException( 'Booking changed before cancellation.' );
                     if ( ! self::save( $row, $paid > 0 ? 'money_review' : 'cancelled', $p, $review ) ) throw new RuntimeException( 'Could not persist cancellation review.' );
                     $fresh = MBS_Bookings::get( $ref );
@@ -232,7 +238,7 @@ class MBS_Payment_Expiry {
                     $text = 'Hi ' . $b->name . ",\n\nYour booking " . $ref . ' on ' . $b->booking_date . ' has unfortunately been cancelled because the required ' . ( $decision['reason'] === 'unpaid_deposit' ? 'deposit' : 'balance' ) . " was not received by the payment deadline. The venue is now available for others to book and no access code will be issued.\n\n";
                     if ( $paid > 0 ) $text .= 'We have recorded £' . number_format( $paid / 100, 2 ) . " already paid. This is awaiting manual review; this email does not confirm a refund or retention decision.\n\n";
                     $text .= 'Please contact us if you believe payment has already been made.';
-                    foreach ( array( self::queue( $b, 'cancel', $text, 'expiry_cancel:' . $ref ), self::queue( $b, 'admin', 'Booking ' . $ref . ' was cancelled due to non-payment. ' . ( $paid > 0 ? 'Money is held and requires a refund/retention review. ' : '' ) . admin_url( 'admin.php?page=mathlin-booking&action=view&ref=' . rawurlencode( $ref ) ), 'expiry_admin:' . $ref, true ) ) as $queued ) if ( is_wp_error( $queued ) ) throw new RuntimeException( 'Could not queue cancellation notifications.' );
+                    foreach ( array( self::queue( $b, 'cancel', $text, 'expiry_cancel:' . $ref . $notice_suffix ), self::queue( $b, 'admin', 'Booking ' . $ref . ' was cancelled due to non-payment. ' . ( $paid > 0 ? 'Money is held and requires a refund/retention review. ' : '' ) . admin_url( 'admin.php?page=mathlin-booking&action=view&ref=' . rawurlencode( $ref ) ), 'expiry_admin:' . $ref . $notice_suffix, true ) ) as $queued ) if ( is_wp_error( $queued ) ) throw new RuntimeException( 'Could not queue cancellation notifications.' );
                 }
                 if ( in_array( $decision['action'], array( 'none', 'warn', 'wait' ), true ) && ! empty( $review['operational_issue'] ) ) {
                     unset( $review['operational_issue'] );
@@ -328,6 +334,66 @@ class MBS_Payment_Expiry {
             } catch ( Throwable $e ) { $wpdb->query( 'ROLLBACK' ); return new WP_Error( 'refund_review_failed', $e->getMessage() ); }
         } );
     }
+    /** A restored booking may reopen checkout only for an expired, zero-money deposit. */
+    public static function reopen_restored_deposit( $ref, $version, $until, $reason ) {
+        if ( ! current_user_can( 'manage_options' ) || ! self::enabled() || trim( $reason ) === '' ) {
+            return new WP_Error( 'expiry_reopen_not_allowed', 'Administrator access and a recorded reason are required.' );
+        }
+        return MBS_Space_Selection::locked( static function() use ( $ref, $version, $until, $reason ) {
+            global $wpdb;
+            $table = $wpdb->prefix . MBS_TABLE;
+            if ( $wpdb->query( 'START TRANSACTION' ) === false ) return new WP_Error( 'review_transaction', 'Could not start review.' );
+            try {
+                $b = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE ref=%s FOR UPDATE", $ref ) );
+                $row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . self::table() . ' WHERE booking_ref=%s FOR UPDATE', $ref ) );
+                if ( ! $b || ! $row || (int) $row->version !== (int) $version || $row->state !== 'cancelled' || $b->status !== 'confirmed' ) {
+                    throw new RuntimeException( 'The policy changed or the booking has not been restored. Refresh before continuing.' );
+                }
+                $p = json_decode( $row->policy_json, true );
+                $r = json_decode( $row->review_json, true ) ?: array();
+                $paid = MBS_Money::from_decimal_string( (string) $b->amount_paid );
+                $total = MBS_Money::from_decimal_string( (string) $b->amount );
+                if ( ! MBS_Payment_Expiry_Policy::valid( $p ) || $paid !== 0 || $total !== $p['total_minor']
+                    || $b->booking_date !== $p['arrival_date'] || ( $r['received_minor'] ?? null ) !== 0
+                    || ( $r['reason'] ?? '' ) !== 'unpaid_deposit'
+                    || ! empty( $r['bank_refunds'] ) || ! empty( $r['retained_minor'] )
+                    || ! empty( $r['operational_issue'] ) || ! self::eligible( $b )
+                    || MBS_Bookings::has_financial_history( $ref ) ) {
+                    throw new RuntimeException( 'This is not an unchanged, unpaid deposit cancellation. Review the booking and payment records manually.' );
+                }
+                $orders = self::orders( $ref );
+                if ( ! self::payment_clear( $b, $orders ) ) throw new RuntimeException( 'Cannot rule out an in-flight or captured payment.' );
+                foreach ( $orders as $order ) {
+                    if ( ! $order->has_status( array( 'failed', 'cancelled' ) ) || $order->get_date_paid() || $order->get_transaction_id() || (float) $order->get_total_refunded() !== 0.0 ) {
+                        throw new RuntimeException( 'A prior checkout order needs payment review before checkout can be reopened.' );
+                    }
+                }
+                $selection = MBS_Space_Selection::normalize( $b->space, true );
+                if ( is_wp_error( $selection ) ) throw new RuntimeException( 'The original venue no longer exists.' );
+                $last = $b->booking_date_end ?: $b->booking_date;
+                for ( $day = new DateTimeImmutable( $b->booking_date ); $day->format( 'Y-m-d' ) <= $last; $day = $day->modify( '+1 day' ) ) {
+                    $ymd = $day->format( 'Y-m-d' );
+                    $interval = MBS_Campsite_Policy::interval( $b, $ymd );
+                    if ( MBS_Blocked_Dates::is_blocked( $ymd, $b->space ) || MBS_Bookings::check_conflicts( $b->space, $ymd, $interval[0], $interval[1], (bool) $b->all_day, $ref ) ) {
+                        throw new RuntimeException( 'The restored booking conflicts with the current venue schedule.' );
+                    }
+                }
+                $p = MBS_Payment_Expiry_Policy::reopen_deposit( $p, time(), $until );
+                if ( is_wp_error( $p ) ) throw new RuntimeException( $p->get_error_message() );
+                $r['notice_cycle'] = (int) $row->version + 1;
+                $r['decisions'][] = array( 'operation' => 'reopen_deposit', 'reason' => $reason, 'reviewer' => get_current_user_id(), 'at' => time(), 'until' => $until );
+                if ( ! self::save( $row, 'active', $p, $r ) || ! MBS_Audit_Log::log( $ref, 'payment_policy_review', 'Card checkout reopened for the restored unpaid hire. ' . $reason ) ) {
+                    throw new RuntimeException( 'Could not save the reopened deadline and audit together.' );
+                }
+                if ( $wpdb->query( 'COMMIT' ) === false ) throw new RuntimeException( 'Could not commit review.' );
+                return true;
+            } catch ( Throwable $e ) {
+                $wpdb->query( 'ROLLBACK' );
+                return new WP_Error( 'review_failed', $e->getMessage() );
+            }
+        } );
+    }
+
     private static function form( $row, $operation, $class = '' ) {
         echo '<form method="post"' . ( $class !== '' ? ' class="' . esc_attr( $class ) . '"' : '' ) . ' action="' . esc_url( admin_url( 'admin-post.php' ) ) . '"><input type="hidden" name="action" value="mbs_payment_expiry"><input type="hidden" name="operation" value="' . esc_attr( $operation ) . '">';
         wp_nonce_field( 'mbs_payment_expiry' );
@@ -359,6 +425,11 @@ class MBS_Payment_Expiry {
             $p = json_decode( $row->policy_json, true ); $review = json_decode( $row->review_json, true ) ?: array();
             echo '<p>Status: <strong>' . esc_html( $row->state ) . '</strong></p><p>' . esc_html( self::warning( $b ) ) . '</p>';
             if ( ! empty( $review['operational_issue'] ) ) echo '<p role="alert">Review required: ' . esc_html( $review['operational_issue'] ) . '</p>';
+            if ( $row->state === 'cancelled' && $b->status === 'confirmed' && ( $review['received_minor'] ?? null ) === 0
+                && ( $review['reason'] ?? '' ) === 'unpaid_deposit' && current_user_can( 'manage_options' ) ) {
+                self::form( $row, 'reopen_deposit', 'mbs-money-form' );
+                echo '<div class="mbs-field-row"><label class="mbs-field">New deposit deadline (Europe/London) <input type="datetime-local" name="until" required></label><label class="mbs-field">Reason <input name="reason" required></label></div><button class="button">Reopen card checkout</button></form>';
+            }
             if ( $row->state === 'active' && current_user_can( 'manage_options' ) ) {
                 self::form( $row, 'extension', 'mbs-money-form' );
                 echo '<div class="mbs-field-row"><label class="mbs-field">Extend all payment cancellation deadlines until (Europe/London) <input type="datetime-local" name="until" required></label><label class="mbs-field">Reason <input name="reason" required></label></div><button class="button">Grant recorded extension</button></form>';
@@ -401,6 +472,15 @@ class MBS_Payment_Expiry {
             wp_safe_redirect( admin_url( 'admin.php?page=mathlin-payment-expiry' ) ); exit;
         }
         $ref = sanitize_text_field( wp_unslash( $_POST['ref'] ?? '' ) );
+        if ( $op === 'reopen_deposit' ) {
+            $input = sanitize_text_field( wp_unslash( $_POST['until'] ?? '' ) );
+            $until = DateTimeImmutable::createFromFormat( '!Y-m-d\TH:i', $input, wp_timezone() );
+            if ( ! $until || $until->format( 'Y-m-d\TH:i' ) !== $input ) wp_die( 'Enter a valid local deposit deadline.' );
+            $reason = sanitize_textarea_field( wp_unslash( $_POST['reason'] ?? '' ) );
+            $outcome = self::reopen_restored_deposit( $ref, (int) ( $_POST['version'] ?? 0 ), $until->getTimestamp(), $reason );
+            if ( is_wp_error( $outcome ) ) wp_die( esc_html( $outcome->get_error_message() ) );
+            wp_safe_redirect( admin_url( 'admin.php?page=mathlin-booking&action=view&ref=' . rawurlencode( $ref ) ) ); exit;
+        }
         $result = MBS_Space_Selection::locked( static function() use ( $ref, $op ) {
             global $wpdb;
             if ( $wpdb->query( 'START TRANSACTION' ) === false ) return new WP_Error( 'review_transaction', 'Could not start review.' );

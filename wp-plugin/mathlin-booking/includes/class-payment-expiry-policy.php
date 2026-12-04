@@ -50,6 +50,18 @@ class MBS_Payment_Expiry_Policy {
         return $result;
     }
 
+    /** Reopen an expired deposit without moving the original full-balance cutoff. */
+    public static function reopen_deposit( $policy, $now, $until ) {
+        if ( ! self::valid( $policy ) || $policy['exempt'] || $policy['deposit_due_at'] === null
+            || ! is_int( $now ) || ! is_int( $until )
+            || self::deposit_deadline_at( $policy ) > $now
+            || $until <= $now || $until > $policy['balance_cutoff_at'] ) {
+            return new WP_Error( 'expiry_reopen_deadline', 'Choose a new deposit deadline after now and no later than the original final payment cutoff.' );
+        }
+        $policy['extension_until'] = $until;
+        return $policy;
+    }
+
     public static function next_deadline( $policy, $paid ) {
         $deposit = $policy['deposit_due_at'] !== null && $paid < $policy['deposit_minor'];
         $at = $deposit ? $policy['deposit_due_at'] : $policy['balance_cutoff_at'];
