@@ -8,10 +8,10 @@ $check = static function( $ok, $message ) use ( &$checks ) { $checks++; if ( ! $
 $mail = static function() use ( &$transport ) { $transport++; return true; };
 $http = static function() { throw new RuntimeException( 'No HTTP allowed in expiry fixtures.' ); };
 $options = array();
-foreach ( array( 'mbs_additional_emails','mbs_payment_expiry_enabled','mbs_campsite_mode','mbs_payments_enabled','mbs_invoices_enabled','mbs_deposit_enabled','mbs_deposit_percentage','mbs_ha_webhook_url','timezone_string' ) as $key ) $options[$key] = get_option( $key, null );
+foreach ( array( 'mbs_spaces','mbs_additional_emails','mbs_payment_expiry_enabled','mbs_campsite_mode','mbs_payments_enabled','mbs_invoices_enabled','mbs_deposit_enabled','mbs_deposit_percentage','mbs_ha_webhook_url','timezone_string' ) as $key ) $options[$key] = get_option( $key, null );
 $seed = static function( $days = 10 ) use ( &$refs, $wpdb, $table, $check ) {
     $ref = 'EXP-' . substr( hash( 'sha256', wp_generate_uuid4() ), 0, 12 ); $refs[] = $ref;
-    $b = (object) array( 'ref'=>$ref,'status'=>'pending','name'=>'Synthetic expiry fixture','email'=>'fixture@example.invalid','phone'=>'','address'=>'','space'=>'Main Scout Hall','booking_date'=>wp_date('Y-m-d',strtotime('+' . $days . ' days')),'booking_date_end'=>wp_date('Y-m-d',strtotime('+' . $days . ' days')),'start_time'=>'10:00:00','end_time'=>'12:00:00','attendees'=>1,'purpose'=>'Synthetic payment expiry','amount'=>'30.00','amount_paid'=>'0.00','scout_use'=>0,'pricing_tier'=>'standard' );
+    $b = (object) array( 'ref'=>$ref,'status'=>'pending','name'=>'Synthetic expiry fixture','email'=>'fixture@example.invalid','phone'=>'','address'=>'','space'=>'Synthetic expiry venue','all_day'=>0,'kitchen'=>0,'booking_date'=>wp_date('Y-m-d',strtotime('+' . $days . ' days')),'booking_date_end'=>wp_date('Y-m-d',strtotime('+' . $days . ' days')),'start_time'=>'10:00:00','end_time'=>'12:00:00','attendees'=>1,'purpose'=>'Synthetic payment expiry','amount'=>'30.00','amount_paid'=>'0.00','scout_use'=>0,'pricing_tier'=>'standard' );
     $check( $wpdb->insert( $table, array_merge( (array)$b, MBS_Bookings::with_pricing_evidence( $b, array() ) ) ) === 1, 'Seed pending hire' );
     return $ref;
 };
@@ -25,12 +25,42 @@ $fail = static function( $sql ) use ( $queue ) { return strpos($sql,'INSERT INTO
 try {
     add_filter( 'pre_wp_mail', $mail, PHP_INT_MAX, 2 ); add_filter( 'pre_http_request', $http, PHP_INT_MAX );
     update_option('timezone_string','Europe/London'); update_option('mbs_campsite_mode',0); update_option('mbs_payments_enabled',1); update_option('mbs_invoices_enabled',1); update_option('mbs_deposit_enabled',1); update_option('mbs_deposit_percentage',25); update_option('mbs_ha_webhook_url','');
+    update_option('mbs_spaces',array('Synthetic expiry venue'=>array('rate_hourly'=>15,'rate_daily'=>150,'capacity'=>20)));
     update_option('mbs_payment_expiry_enabled',0);
     $legacy = $seed(); $wpdb->update($table,array('status'=>'confirmed'),array('ref'=>$legacy));
     update_option('mbs_payment_expiry_enabled',1);
     $check(MBS_Payment_Expiry::get($legacy)===null,'Enable never backfills existing approvals');
     $silent=$seed(); $result=MBS_Invoice_Document_Service::confirm_and_issue($silent,array(),false);
     $check(is_wp_error($result)&&MBS_Bookings::get($silent)->status==='pending'&&!MBS_Payment_Expiry::get($silent),'Silent approval rejected and rolled back');
+    // A staff restore alone must not silently restart an expired payment policy.
+    $reopen = $seed( 17 );
+    $check( ! is_wp_error( MBS_Invoice_Document_Service::confirm_and_issue( $reopen, array(), true ) ), 'Confirm synthetic restored hire' );
+    $before_policy = $age_deposit( $reopen, 49 );
+    $check( ! is_wp_error( MBS_Payment_Expiry::check( $reopen ) ), 'Expire the unpaid deposit' );
+    $expired_row = MBS_Payment_Expiry::get( $reopen );
+    $check( $expired_row->state === 'cancelled' && ! MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Cancelled hire cannot be paid' );
+    $admin_ids = get_users( array( 'role' => 'administrator', 'fields' => 'ID', 'number' => 1 ) );
+    $prior_user = get_current_user_id();
+    wp_set_current_user( (int) $admin_ids[0] );
+    try {
+        $until = time() + 2 * DAY_IN_SECONDS;
+        $check( is_wp_error( MBS_Payment_Expiry::reopen_restored_deposit( $reopen, $expired_row->version, $until, 'Fixture' ) ), 'Must restore the booking before reopening payment' );
+        $check( $wpdb->update( $table, array( 'status' => 'confirmed' ), array( 'ref' => $reopen ) ) === 1, 'Simulate ordinary staff restore' );
+        $restored_booking = MBS_Bookings::get( $reopen );
+        $check( ! MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Ordinary restore leaves checkout blocked as expected' );
+        $check( is_wp_error( MBS_Payment_Expiry::reopen_restored_deposit( $reopen, (int) $expired_row->version - 1, $until, 'Fixture' ) ), 'Reject stale policy version' );
+        $opened = MBS_Payment_Expiry::reopen_restored_deposit( $reopen, $expired_row->version, $until, 'Fixture' );
+        $check( $opened === true, 'Reopen checkout without a new reservation' . ( is_wp_error( $opened ) ? ': ' . $opened->get_error_message() : '' ) );
+        $check( MBS_Payment_Expiry::checkout_allowed( $reopen ), 'Checkout now accepts the original booking' );
+        $after_booking = MBS_Bookings::get( $reopen );
+        $after_policy = json_decode( MBS_Payment_Expiry::get( $reopen )->policy_json, true );
+        $check( $after_booking->current_invoice_document_id === $restored_booking->current_invoice_document_id && $after_booking->amount_paid === $restored_booking->amount_paid, 'Original invoice and money remain unchanged' );
+        $check( $after_policy['balance_cutoff_at'] === $before_policy['balance_cutoff_at'], 'Final balance cutoff is unchanged' );
+        $check( ! is_wp_error( MBS_Payment_Expiry::check( $reopen, 0, $until ) ), 'New deadline can expire normally' );
+        $check( (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$queue} WHERE message_key LIKE %s", $wpdb->esc_like( 'expiry_cancel:' . $reopen ) . '%' ) ) === 2, 'A later cancellation gets its own notification key' );
+    } finally {
+        wp_set_current_user( $prior_user );
+    }
     $normal=$seed(); $result=MBS_Invoice_Document_Service::confirm_and_issue($normal,array(),true);
     $check(!is_wp_error($result),'Ordinary notified approval succeeds');
     $row=MBS_Payment_Expiry::get($normal); $p=json_decode($row->policy_json,true);
@@ -144,6 +174,7 @@ try {
     $balance=MBS_Payment_Expiry::review_balance(MBS_Payment_Expiry::get($held));
     $check(!is_wp_error($balance)&&$balance['refunded_minor']===400&&$balance['unresolved_minor']===350,'Partial refund leaves only the remainder unresolved');
     $check((bool)array_filter(MBS_Payment_Expiry::needs_attention(100),static function($x)use($held){return$x['ref']===$held;}),'Money-held review remains in dashboard attention');
+    update_option('mbs_spaces',array('Synthetic expiry venue'=>array('rate_hourly'=>15,'rate_daily'=>150,'capacity'=>20)));
     update_option('mbs_payment_expiry_enabled',0);
     $check(!MBS_Payment_Expiry::enabled(),'Policy can be suspended without changing records');
     $plain=$seed(); $plain_result=MBS_Invoice_Document_Service::confirm_and_issue($plain,array(),true);

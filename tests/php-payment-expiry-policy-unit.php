@@ -51,4 +51,13 @@ expiry_check( MBS_Money_Held_Review::balance( 2500, 1000, 1500 )['state'] === 'r
 expiry_check( is_wp_error( MBS_Money_Held_Review::bank_refund( 1000, 2500, '2026-11-06', 'BACS-1', 'Agreed refund', 1, '2026-11-05' ) ), 'Future bank refund cannot be recorded as completed.' );
 expiry_check( is_wp_error( MBS_Money_Held_Review::bank_refund( 1000, 2500, '2026-11-05', '', 'Agreed refund', 1, '2026-11-05' ) ), 'Transfer evidence required.' );
 expiry_check( MBS_Money_Held_Review::bank_refund( 1000, 2500, '2026-11-05', 'BACS-1', 'Agreed refund', 1, '2026-11-05' )['kind'] === 'completed_bank_refund', 'Bank refund records completed transfer, not a request to send money.' );
+$restored = MBS_Payment_Expiry_Policy::reopen_deposit( $p, $p['deposit_due_at'], $p['deposit_due_at'] + 86400 );
+expiry_check( MBS_Payment_Expiry_Policy::valid( $restored ), 'Reopened policy remains valid.' );
+expiry_check( $restored['approved_at'] === $p['approved_at'] && $restored['balance_cutoff_at'] === $p['balance_cutoff_at'], 'Reopen preserves frozen approval and final deadline.' );
+expiry_check( MBS_Payment_Expiry_Policy::next_deadline( $restored, 0 )['at'] === $p['deposit_due_at'] + 86400, 'Reopened checkout uses the new deposit deadline.' );
+expiry_check( MBS_Payment_Expiry_Policy::next_deadline( $restored, 2500 )['at'] === $p['balance_cutoff_at'], 'Paying the deposit leaves the original final cutoff unchanged.' );
+expiry_check( is_wp_error( MBS_Payment_Expiry_Policy::reopen_deposit( $p, $p['deposit_due_at']-1, $p['deposit_due_at'] + 86400 ) ), 'Not-yet-expired policies cannot reopen.' );
+expiry_check( is_wp_error( MBS_Payment_Expiry_Policy::reopen_deposit( $p, $p['deposit_due_at'], $p['deposit_due_at'] ) ), 'Reopening must give a future deadline.' );
+expiry_check( is_wp_error( MBS_Payment_Expiry_Policy::reopen_deposit( $p, $p['deposit_due_at'], $p['balance_cutoff_at']+1 ) ), 'Reopening cannot move the full balance cutoff.' );
+expiry_check( is_wp_error( MBS_Payment_Expiry_Policy::reopen_deposit( $short, $p['balance_cutoff_at']-1, $p['balance_cutoff_at'] ) ), 'A full-payment-only policy cannot reopen a deposit.' );
 echo "OK: $checks expiry and money-held policy assertions passed; no state mutations.\n";
