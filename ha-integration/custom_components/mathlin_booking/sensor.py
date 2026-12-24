@@ -8,12 +8,14 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
     SPACES,
     PARENT_SPACE,
+    UPCOMING_DAYS,
     ATTR_REF, ATTR_SPACE, ATTR_START_TIME, ATTR_END_TIME,
     ATTR_ATTENDEES, ATTR_PURPOSE, ATTR_KITCHEN, ATTR_ALL_DAY, ATTR_DATE,
 )
@@ -47,7 +49,42 @@ async def async_setup_entry(
         entities.append(heating_entity(MathlinSpaceNextBookingSensor(coordinator, entry, space)))
         entities.append(heating_entity(MathlinSpaceCurrentBookingSensor(coordinator, entry, space)))
 
+    entities.append(MathlinUpcomingHeatingSensor(coordinator.upcoming, entry))
+
     async_add_entities(entities, True)
+
+
+class MathlinUpcomingHeatingSensor(CoordinatorEntity, SensorEntity):
+    """Heated bookings over the next UPCOMING_DAYS; unavailable if not known."""
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._entry          = entry
+        self._attr_name      = "Scout Hall – Upcoming Heated Bookings"
+        self._attr_unique_id = f"{entry.entry_id}_upcoming_heating"
+        self._attr_icon      = "mdi:calendar-clock"
+
+    def _current(self) -> list[dict]:
+        now = dt_util.now()
+        return [b for b in self.coordinator.data or [] if b["end"] > now]
+
+    @property
+    def native_value(self) -> int:
+        return len(self._current())
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {
+            "days_ahead": UPCOMING_DAYS,
+            "bookings": [
+                {**b, "start": b["start"].isoformat(), "end": b["end"].isoformat()}
+                for b in self._current()
+            ],
+        }
+
+    @property
+    def device_info(self) -> dict:
+        return _device_info(self._entry)
 
 
 class MathlinSummarySensor(MathlinEntity, SensorEntity):

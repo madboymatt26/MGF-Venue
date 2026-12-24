@@ -3,47 +3,54 @@
     "step": {
       "user": {
         "title": "Mathlin Booking System",
-        "description": "Enter the URL of your Scout Group website. The Mathlin Booking WordPress plugin must be installed and active.",
+        "description": "Enter the website URL and a WordPress user with an Application Password.",
         "data": {
-          "website_url": "Website URL"
+          "website_url": "Website URL",
+          "username": "WordPress username",
+          "application_password": "WordPress Application Password"
         },
         "data_description": {
-          "website_url": "e.g. https://needhamscouts.uk"
+          "website_url": "e.g. https://needhamscouts.uk",
+          "application_password": "Create this in the WordPress user's profile."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect Mathlin Booking System",
+        "description": "Enter a WordPress username and Application Password for the booking API.",
+        "data": {
+          "username": "WordPress username",
+          "application_password": "WordPress Application Password"
         }
       }
     },
     "error": {
-      "cannot_connect":   "Could not connect to the website. Check the URL and try again.",
-      "plugin_not_found": "Connected to the website but the booking plugin API was not found. Make sure the Mathlin Booking plugin is installed and active in WordPress.",
-      "invalid_url":      "That doesn't look like a valid URL.",
-      "unknown":          "An unexpected error occurred."
+      "cannot_connect": "Could not connect to the website. Check the URL and try again.",
+      "invalid_auth": "WordPress rejected the username or Application Password.",
+      "invalid_response": "The booking API returned an unexpected response.",
+      "plugin_not_found": "Connected to the website but the booking plugin API was not found.",
+      "invalid_url": "That doesn't look like a valid URL.",
+      "unknown": "An unexpected error occurred."
     },
     "abort": {
-      "already_configured": "This website is already configured."
+      "already_configured": "This website is already configured.",
+      "reauth_successful": "Authentication updated successfully."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Booking Automation Timing",
-        "description": "Configure when the automation events fire relative to each booking.",
+        "description": "Configure how many minutes before and after each booking the automation events fire.",
         "data": {
-          "pre_event_minutes":  "Minutes before booking start",
+          "pre_event_minutes": "Minutes before booking start",
           "post_event_minutes": "Minutes after booking end",
-          "gap_minutes":        "Gap threshold (minutes)"
+          "gap_minutes": "Gap threshold (minutes)"
         },
         "data_description": {
-          "pre_event_minutes":  "The 'booking_start' event fires this many minutes before the booking begins — use it to pre-heat the hall, turn on lights, unlock the door, etc. Set to 0 to fire at the exact start time.",
-          "post_event_minutes": "The 'booking_end' event fires this many minutes after the booking finishes — use it to turn off heating, lights, lock up, etc. Set to 0 to fire at the exact end time.",
-          "gap_minutes":        "If another booking on the same space starts within this many minutes of the current booking ending, the 'booking_end' event is skipped — keeping heating/lights on between back-to-back bookings. Set to 0 to always fire end events."
+          "pre_event_minutes": "Fire the booking_start event this many minutes before the booking begins.",
+          "post_event_minutes": "Fire the booking_end event this many minutes after the booking finishes.",
+          "gap_minutes": "Skip booking_end when another booking on the same space starts within this period."
         }
-      }
-    }
-  },
-  "entity": {
-    "sensor": {
-      "summary": {
-        "name": "Bookings Today"
       }
     }
   }
