@@ -6,12 +6,18 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, PLATFORMS
 from .coordinator import MathlinCoordinator
+from .upcoming import MathlinUpcomingCoordinator
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Mathlin Booking from a config entry."""
     coordinator = MathlinCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
+
+    # A failed look-ahead only makes its own sensor unavailable; it must not
+    # stop today's bookings from loading, so this is not a first_refresh.
+    coordinator.upcoming = MathlinUpcomingCoordinator(hass, entry)
+    await coordinator.upcoming.async_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 

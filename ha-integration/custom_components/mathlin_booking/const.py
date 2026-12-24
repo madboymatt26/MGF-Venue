@@ -23,6 +23,10 @@ API_PATH_TODAY    = "/wp-json/mathlin/v1/bookings/today"
 API_PATH_OCCUPANCY_TODAY = "/wp-json/mathlin/v1/bookings/occupancy-today"
 API_PATH_UPCOMING = "/wp-json/mathlin/v1/bookings/upcoming"
 
+# Look-ahead for heated bookings (separate poll from today's occupancy)
+UPCOMING_DAYS = 14
+UPCOMING_POLL_MINUTES = 15
+
 # HA event names fired by this integration
 EVENT_BOOKING_START = "mathlin_booking_start"
 EVENT_BOOKING_END   = "mathlin_booking_end"

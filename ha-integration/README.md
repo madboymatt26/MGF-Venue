@@ -1,7 +1,7 @@
 # Mathlin Booking System – Home Assistant Integration
 
 A custom Home Assistant integration with separate general occupancy and heating
-demand. Version 2.1.1 requires WordPress plugin 3.47.1 or later and its
+demand. Version 2.2.0 requires WordPress plugin 3.47.1 or later and its
 authenticated occupancy-today endpoint. Existing general entity identities are
 preserved; nine additional Heating entities are created. Heating events apply
 only to eligible bookings, not to general lighting/kitchen/access control.
@@ -66,6 +66,7 @@ For example, with defaults: a booking at 18:00–21:00 will fire `booking_start`
 | Entity | State | Description |
 |---|---|---|
 | `sensor.scout_hall_bookings_today` | Number | Count of bookings today |
+| `sensor.scout_hall_upcoming_heated_bookings` | Number | Heated bookings in the next 14 days, with exact start/end times in its `bookings` attribute. Polled every 15 minutes from `/bookings/upcoming`; `unavailable` if the list cannot be read completely, so treat that as "not known", never as "nothing booked" |
 | `sensor.scout_hall_main_scout_hall_nms_xxxxx` | Start time | One per booking today |
 
 Each booking sensor has full attributes: `ref`, `space`, `start_time`, `end_time`, `attendees`, `purpose`, `kitchen`, `all_day`.

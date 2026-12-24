@@ -96,18 +96,32 @@ class EntityTests(unittest.TestCase):
             generic, heat = self.pair(B.MathlinSpaceOccupancySensor, space)
             self.assertTrue(generic.is_on); self.assertFalse(heat.is_on)
 
+    def test_look_ahead_lists_current_and_future_heated_bookings_only(self):
+        def row(ref, start, end):
+            return {'ref': ref, 'space': 'Main Scout Hall',
+                    'start': datetime(2026, 11, start, 9, tzinfo=timezone.utc),
+                    'end': datetime(2026, 11, end, 18, tzinfo=timezone.utc)}
+        sensor = S.MathlinUpcomingHeatingSensor(
+            SimpleNamespace(data=[row('PAST', 12, 12), row('NOW', 13, 13), row('NEXT', 16, 16)]), self.entry)
+        self.assertEqual(sensor.native_value, 2)
+        rows = sensor.extra_state_attributes['bookings']
+        self.assertEqual([r['ref'] for r in rows], ['NOW', 'NEXT'])
+        self.assertEqual(rows[1]['start'], '2026-11-16T09:00:00+00:00')
+
     def test_end_boundary_is_exclusive(self):
         self.coordinator.data = [booking('ENDED', 'Main Scout Hall', '11:00', '12:00', heat=True)]
         for e in self.pair(B.MathlinGlobalOccupancySensor): self.assertFalse(e.is_on)
 
-    def test_registration_keeps_original_nine_ids_and_adds_nine_disjoint_ids(self):
+    def test_registration_keeps_original_ids_and_adds_one_look_ahead(self):
+        self.coordinator.upcoming = SimpleNamespace(data=[])
         hass = SimpleNamespace(data={'mathlin_booking': {'synthetic-entry': self.coordinator}})
         entities = []
         for platform in (B, S):
             asyncio.run(platform.async_setup_entry(hass, self.entry, lambda batch, _: entities.extend(batch)))
         ids = [e._attr_unique_id for e in entities]
-        self.assertEqual(len(ids), 18); self.assertEqual(len(set(ids)), 18)
-        self.assertEqual(sum(e._heating_only for e in entities), 9)
+        self.assertEqual(len(ids), 19); self.assertEqual(len(set(ids)), 19)
+        self.assertEqual(sum(getattr(e, '_heating_only', False) for e in entities), 9)
+        self.assertIn('synthetic-entry_upcoming_heating', ids)
         self.assertIn('synthetic-entry_main_scout_hall_occupied', ids)
         self.assertIn('synthetic-entry_main_scout_hall_occupied_heating', ids)
         self.assertIn('synthetic-entry_summary', ids)

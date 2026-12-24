@@ -34,6 +34,11 @@ integration_scope=booking_occupancy. The existing /today and /upcoming heating
 feeds stay filtered; public calendars and general availability stay unchanged.
 The new endpoint has the same booking-read permission requirements.
 
+From 2.2.0 the integration also polls the filtered /upcoming feed separately, for
+one look-ahead sensor. That poll has its own coordinator: a failure or a malformed
+row makes only that sensor unavailable and never touches today's data or timers.
+It fires no events.
+
 The coordinator validates the new contract and preserves last-valid data/timers
 on failed refresh. Both heated and unheated bookings get exact entity boundary
 updates. Only heated bookings get heating start/end events and gap suppression.
