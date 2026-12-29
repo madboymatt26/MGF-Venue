@@ -724,10 +724,13 @@ jQuery(function ($) {
                 $('html, body').animate({ scrollTop: $ok.offset().top - 80 }, 400);
             } else {
                 $err.text(res.data.message || 'An error occurred. Please try again.').show();
+                $('html, body').animate({ scrollTop: $err.offset().top - 80 }, 400);
             }
-        }).fail(function () {
+        }).fail(function (xhr) {
+            // Refused bookings arrive as HTTP 400/403 with the reason in the body.
             $btn.prop('disabled', false).text('Submit Booking Request');
-            $err.text('A network error occurred. Please try again.').show();
+            $err.text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'A network error occurred. Please try again.').show();
+            $('html, body').animate({ scrollTop: $err.offset().top - 80 }, 400);
         });
     });
 
@@ -770,9 +773,9 @@ jQuery(function ($) {
             } else {
                 $msg.text(res.data.message || 'Error creating account.').css('color', '#e74c3c');
             }
-        }).fail(function () {
+        }).fail(function (xhr) {
             $btn.prop('disabled', false).text('Create Account');
-            $msg.text('A network error occurred. Please try again.').css('color', '#e74c3c');
+            $msg.text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'A network error occurred. Please try again.').css('color', '#e74c3c');
         });
     });
 

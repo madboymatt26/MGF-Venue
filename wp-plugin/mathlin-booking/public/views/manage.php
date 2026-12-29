@@ -125,8 +125,8 @@ jQuery(function($) {
                 $msg.empty().append($('<span class="nms-msg-error">').text((res.data && res.data.message) || 'Login failed.'));
                 $btn.prop('disabled', false).text('Sign In');
             }
-        }).fail(function() {
-            $msg.empty().append($('<span class="nms-msg-error">').text('Network error. Please try again.'));
+        }).fail(function(xhr) {
+            $msg.empty().append($('<span class="nms-msg-error">').text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'Network error. Please try again.'));
             $btn.prop('disabled', false).text('Sign In');
         });
     });
@@ -155,8 +155,8 @@ jQuery(function($) {
                 $msg.empty().append($('<span class="nms-msg-error">').text((res.data && res.data.message) || 'Registration failed.'));
                 $btn.prop('disabled', false).text('Create Account');
             }
-        }).fail(function() {
-            $msg.empty().append($('<span class="nms-msg-error">').text('Network error. Please try again.'));
+        }).fail(function(xhr) {
+            $msg.empty().append($('<span class="nms-msg-error">').text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'Network error. Please try again.'));
             $btn.prop('disabled', false).text('Create Account');
         });
     });
@@ -228,9 +228,9 @@ jQuery(function($) {
             } else {
                 $msg.empty().append($('<span class="nms-msg-error">').text((res.data && res.data.message) || 'Booking not found.'));
             }
-        }).fail(function() {
+        }).fail(function(xhr) {
             $btn.prop('disabled', false).text('Look Up Booking');
-            $msg.empty().append($('<span class="nms-msg-error">').text('Network error. Please try again.'));
+            $msg.empty().append($('<span class="nms-msg-error">').text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'Network error. Please try again.'));
         });
     });
 
