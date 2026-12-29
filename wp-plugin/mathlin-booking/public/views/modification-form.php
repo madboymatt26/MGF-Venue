@@ -288,9 +288,9 @@ jQuery(function($) {
             } else {
                 $err.text(res.data.message || 'An error occurred.').show();
             }
-        }).fail(function() {
+        }).fail(function(xhr) {
             $btn.prop('disabled', false).text('Submit Request');
-            $err.text('A network error occurred.').show();
+            $err.text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'A network error occurred.').show();
         });
     });
 });

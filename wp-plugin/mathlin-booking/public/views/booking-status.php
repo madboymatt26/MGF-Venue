@@ -107,9 +107,9 @@ jQuery(function($) {
             } else {
                 $res.empty().append($('<div class="nms-alert nms-alert-error">').text((res.data && res.data.message) || 'Booking not found.')).show();
             }
-        }).fail(function() {
+        }).fail(function(xhr) {
             $btn.prop('disabled', false).text('Look Up');
-            $res.empty().append($('<div class="nms-alert nms-alert-error">').text('A network error occurred. Please try again.')).show();
+            $res.empty().append($('<div class="nms-alert nms-alert-error">').text((xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'A network error occurred. Please try again.')).show();
         });
     });
 
